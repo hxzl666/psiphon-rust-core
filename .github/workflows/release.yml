@@ -14,15 +14,14 @@ jobs:
           - { os: ubuntu-latest, target: aarch64-unknown-linux-musl, musl: true, cross: true }
           - { os: ubuntu-latest, target: armv7-unknown-linux-musleabihf, musl: true, cross: true }
           - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
-          - { os: macos-15, target: aarch64-apple-darwin }
-          - { os: macos-15, target: x86_64-apple-darwin }
+          - { os: macos-15, target: aarch64-apple-darwin, extra_target: x86_64-apple-darwin }
           - { os: windows-latest, target: x86_64-pc-windows-msvc }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.target }}${{ matrix.extra_target && format(',{0}', matrix.extra_target) || '' }}
       - name: Install musl/cross tools
         if: matrix.musl
         run: |
@@ -35,7 +34,9 @@ jobs:
           CC_armv7_unknown_linux_musleabihf: arm-linux-gnueabihf-gcc
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: aarch64-linux-gnu-gcc
           CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER: arm-linux-gnueabihf-gcc
-        run: cargo build --release --locked --example live_dual --target ${{ matrix.target }}
+        run: |
+          cargo build --release --locked --example live_dual --target ${{ matrix.target }}
+          if [ -n "${{ matrix.extra_target }}" ]; then cargo build --release --locked --example live_dual --target ${{ matrix.extra_target }}; fi
       - name: Package
         shell: bash
         run: |
@@ -46,6 +47,10 @@ jobs:
           cp "$BIN" "dist/psiphon-live-dual-${{ matrix.target }}$EXT"
           cp README.md LICENSE dist/
           cd dist && tar czf "../psiphon-rust-core-${{ github.ref_name }}-${{ matrix.target }}.tar.gz" * && cd ..
+          if [ -n "${{ matrix.extra_target }}" ]; then
+            mkdir -p dist2 && cp "target/${{ matrix.extra_target }}/release/examples/live_dual" "dist2/psiphon-live-dual-${{ matrix.extra_target }}" && cp README.md LICENSE dist2/
+            cd dist2 && tar czf "../psiphon-rust-core-${{ github.ref_name }}-${{ matrix.extra_target }}.tar.gz" * && cd ..
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
