@@ -1,0 +1,66 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, musl: true }
+          - { os: ubuntu-latest, target: aarch64-unknown-linux-musl, musl: true, cross: true }
+          - { os: ubuntu-latest, target: armv7-unknown-linux-musleabihf, musl: true, cross: true }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          - { os: macos-15, target: aarch64-apple-darwin }
+          - { os: macos-15, target: x86_64-apple-darwin }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install musl/cross tools
+        if: matrix.musl
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools gcc-aarch64-linux-gnu gcc-arm-linux-gnueabihf
+      - name: Build example binary
+        shell: bash
+        env:
+          CC_aarch64_unknown_linux_musl: aarch64-linux-gnu-gcc
+          CC_armv7_unknown_linux_musleabihf: arm-linux-gnueabihf-gcc
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: aarch64-linux-gnu-gcc
+          CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER: arm-linux-gnueabihf-gcc
+        run: cargo build --release --locked --example live_dual --target ${{ matrix.target }}
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist
+          BIN="target/${{ matrix.target }}/release/examples/live_dual"
+          [ -f "$BIN.exe" ] && BIN="$BIN.exe"
+          EXT=""; case "$BIN" in *.exe) EXT=".exe";; esac
+          cp "$BIN" "dist/psiphon-live-dual-${{ matrix.target }}$EXT"
+          cp README.md LICENSE dist/
+          cd dist && tar czf "../psiphon-rust-core-${{ github.ref_name }}-${{ matrix.target }}.tar.gz" * && cd ..
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: psiphon-rust-core-*.tar.gz
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist && sha256sum *.tar.gz > SHA256SUMS.txt && cd ..
+          gh release create "${{ github.ref_name }}" dist/* --repo "${{ github.repository }}" --title "psiphon-rust-core ${{ github.ref_name }}" --notes "Standalone Psiphon Rust core. Multi-arch live_dual example binaries. See README for verified protocols and limitations."
